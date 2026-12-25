@@ -9,7 +9,7 @@ import pytest
 from hypothesis import given, settings, strategies as st, HealthCheck
 from sqlalchemy import text
 
-from app.database.session import get_session, engine
+from app.database.session import get_engine, get_session
 from app.repositories.query_repository import QueryRepository, _FETCH_SQL
 from app.utils.normalization import escape_like
 from trending_reference import QueryState, TrendingCalculator
@@ -234,3 +234,62 @@ def test_ranking_parameters_are_passed_to_the_database():
 
     QueryRepository(f, trending_beta=7.5, decay_lambda=0.25).fetch_suggestions("a", 5)
     assert (seen["beta"], seen["lam"], seen["limit"], seen["pattern"]) == (7.5, 0.25, 5, "a%")
+
+
+# --- rows nobody touched for months -----------------------------------------------------------
+@pytest.mark.parametrize("days", [59, 63, 400])
+def test_old_rows_can_be_read_and_searched(seeded, days):
+    """Regression: exp() raised 'value out of range: underflow' ~62 days after a row was last touched."""
+    with get_session() as s:
+        s.execute(text("UPDATE queries SET recent_count = 7, last_decay_at = NOW() - :d * interval '1 day'"), {"d": days})
+        s.commit()
+    repo = QueryRepository(get_session, trending_beta=10)
+    assert repo.fetch_suggestions("iphone", 10)[0].query == "iphone 15 pro case"
+    repo.apply_search_counts({"iphone": 3}, 0.5)
+    with get_session() as s:
+        historical, recent = s.execute(text("SELECT historical_count, recent_count FROM queries WHERE query = 'iphone'")).one()
+    assert historical == 523 and recent == pytest.approx(3)
+
+
+def test_a_failed_commit_is_reported_as_unknown_outcome(seeded, monkeypatch):
+    from sqlalchemy.exc import OperationalError
+    from sqlalchemy.orm import Session
+
+    from app.repositories.query_repository import CommitOutcomeUnknown
+
+    def lost(self):
+        raise OperationalError("COMMIT", {}, Exception("connection lost"))
+    monkeypatch.setattr(Session, "commit", lost)
+    with pytest.raises(CommitOutcomeUnknown):
+        QueryRepository(get_session).apply_search_counts({"iphone": 1}, 0.5)
+
+
+def test_pool_keeps_connections_for_the_flush_worker(pg_dsn):
+    from app.database.config import get_settings
+    assert get_engine().pool.size() > get_settings().db_max_concurrency
+
+
+# --- scripts ------------------------------------------------------------------------------------
+def test_ingesting_the_same_file_twice_does_not_double_the_counts(seeded, pg_dsn):
+    import io
+
+    import ingest
+    for _ in range(2):
+        ingest.ingest_csv(pg_dsn, io.StringIO("query,count\nreloaded,40\nreloaded,2\n"))
+    with get_session() as s:
+        assert s.execute(text("SELECT historical_count FROM queries WHERE query = 'reloaded'")).scalar() == 42
+    assert ingest.default_dsn() == pg_dsn
+
+
+def test_migrate_upgrades_the_oldest_schema_and_propagates_errors(seeded, monkeypatch):
+    import migrate
+    from sqlalchemy.exc import ProgrammingError
+    with get_session() as s:
+        s.execute(text("ALTER TABLE queries DROP COLUMN recent_count, DROP COLUMN last_decay_at, DROP COLUMN last_searched_at"))
+        s.commit()
+    migrate.migrate()
+    QueryRepository(get_session).apply_search_counts({"iphone": 1}, 0.5)
+
+    monkeypatch.setattr(migrate, "STATEMENTS", ("ALTER TABLE no_such_table ADD COLUMN x INT",))
+    with pytest.raises(ProgrammingError):
+        migrate.migrate()

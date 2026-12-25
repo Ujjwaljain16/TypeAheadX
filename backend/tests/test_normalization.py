@@ -76,3 +76,14 @@ def test_escape_like_roundtrip_python_model(p):
             assert esc[i] not in "%_"
             out.append(esc[i]); i += 1
     assert "".join(out) == p
+
+
+@pytest.mark.parametrize("raw", ["H\u0331ello", "J\u030c", "T\u0308", "\u0130\u0331"])
+def test_normalize_is_idempotent_when_only_the_lower_case_letter_has_a_composed_form(raw):
+    assert normalize_text(normalize_text(raw)) == normalize_text(raw)
+
+
+def test_invisible_characters_cannot_create_lookalikes():
+    assert normalize_text("ip\u200bho\u00adne\ufeff") == "iphone"
+    assert normalize_text("\u202eiphone\u202c") == "iphone"
+    assert normalize_text("\u0646\u200c\u0647") == "\u0646\u200c\u0647"      # ZWNJ is meaningful in Persian

@@ -9,13 +9,22 @@ from __future__ import annotations
 import unicodedata
 
 
+# Invisible characters that make two different strings look identical: soft hyphen, zero-width space, word joiner,
+# BOM and the bidirectional controls. ZWJ/ZWNJ (U+200C/D) are kept, several scripts and emoji need them.
+_INVISIBLE = dict.fromkeys(
+    [0x00AD, 0x061C, 0x200B, 0x200E, 0x200F, 0x2060, 0xFEFF, *range(0x202A, 0x202F), *range(0x2066, 0x206A)]
+)
+
+
 class EmptyText(ValueError):
     """Input is empty / whitespace-only after normalization."""
 
 
 def normalize_text(raw: str) -> str:
-    """NFC-normalize, lower-case, trim and collapse internal whitespace."""
-    return " ".join(unicodedata.normalize("NFC", raw).strip().lower().split())
+    """Drop invisible characters, NFC-normalize, lower-case, trim and collapse internal whitespace."""
+    lowered = unicodedata.normalize("NFC", raw.translate(_INVISIBLE)).lower()
+    # NFC again: a lower-case letter can have a composed form its upper-case letter lacks (H + U+0331 -> U+1E96)
+    return " ".join(unicodedata.normalize("NFC", lowered).split())
 
 
 def validate_text(raw: str, max_length: int, *, what: str = "q") -> str:
