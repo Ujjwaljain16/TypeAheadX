@@ -6,7 +6,7 @@ from sqlalchemy import text
 
 from ..database.guard import DatabaseGuard
 from ..models.query import QuerySuggestion
-from ..services.normalization import escape_like
+from ..utils.normalization import escape_like
 
 # Prefix match is expressed as LIKE <escaped-prefix>% ESCAPE '\' so that '%', '_' and '\'
 # typed by a user are matched literally. The pattern is a bind parameter; with the
@@ -34,7 +34,7 @@ _FETCH_SQL = text(
 #    (the previous SELECT-then-UPSERT computed new values in Python from a stale read).
 #  * Decay uses the database clock (NOW()), which removes clock skew between application hosts.
 #    recent_count' = recent_count * exp(-lambda * hours_since_last_decay) + delta
-#    (identical formula to services.trending_calculator.TrendingCalculator)
+#    (identical formula to tests/trending_reference.py)
 _UPSERT_SQL = text(
     """
     INSERT INTO queries (query, historical_count, recent_count, last_decay_at, last_searched_at)

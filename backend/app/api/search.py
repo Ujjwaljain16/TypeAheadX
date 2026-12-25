@@ -2,7 +2,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel
 
 from ..database.config import Settings, get_settings
-from ..services.normalization import EmptyText, validate_text
+from ..utils.normalization import EmptyText, validate_text
 from ..write_buffer.buffer import write_buffer
 from ..write_buffer.metrics import write_metrics
 

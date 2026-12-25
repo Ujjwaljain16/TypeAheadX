@@ -11,8 +11,8 @@ from sqlalchemy import text
 
 from app.database.session import get_session, engine
 from app.repositories.query_repository import QueryRepository, _FETCH_SQL
-from app.services.normalization import escape_like
-from app.services.trending_calculator import QueryState, TrendingCalculator
+from app.utils.normalization import escape_like
+from trending_reference import QueryState, TrendingCalculator
 
 pytestmark = pytest.mark.integration
 

@@ -3,7 +3,7 @@ import string
 import pytest
 from hypothesis import given, settings, strategies as st
 
-from app.services.normalization import (
+from app.utils.normalization import (
     EmptyText, escape_like, normalize_text, suggestion_cache_key, validate_text,
 )
 

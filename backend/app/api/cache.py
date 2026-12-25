@@ -7,7 +7,7 @@ from fastapi import HTTPException
 from ..cache.factory import CacheFactory
 from ..cache.metrics import CacheMetrics
 from ..database.config import get_settings
-from ..services.normalization import normalize_text, suggestion_cache_key
+from ..utils.normalization import normalize_text, suggestion_cache_key
 
 router = APIRouter(prefix="/cache", tags=["cache"])
 

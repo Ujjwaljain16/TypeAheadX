@@ -8,7 +8,7 @@ from .metrics import write_metrics, WriteMetrics
 from ..repositories.query_repository import QueryRepository
 from ..database.session import get_session
 from ..database.config import get_settings, Settings
-from ..services.normalization import suggestion_cache_key
+from ..utils.normalization import suggestion_cache_key
 
 logger = logging.getLogger(__name__)
 

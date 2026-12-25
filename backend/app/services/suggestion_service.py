@@ -6,7 +6,7 @@ import time
 from ..repositories.query_repository import QueryRepository
 from ..schemas.response import SuggestionItem, SuggestionResponse
 from ..cache.base import CacheInterface
-from .normalization import normalize_text, suggestion_cache_key, validate_text
+from ..utils.normalization import normalize_text, suggestion_cache_key, validate_text
 
 # Cached documents are the complete JSON response body, so a cache hit can be served without
 # parsing/validating/re-serialising it. Entries that do not look like one are treated as misses.

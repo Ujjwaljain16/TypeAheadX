@@ -3,7 +3,7 @@ import time
 
 from app.cache.base import CacheInterface
 from app.database.config import Settings
-from app.services.normalization import suggestion_cache_key
+from app.utils.normalization import suggestion_cache_key
 from app.services.suggestion_service import SuggestionService
 from app.write_buffer.batch_worker import BatchWorker
 from app.write_buffer.buffer import WriteBuffer
