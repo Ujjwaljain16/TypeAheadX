@@ -34,7 +34,7 @@ if INTEGRATION:
     _u = urllib.parse.urlparse(PG_DSN)
     assert _u.hostname in ("localhost", "127.0.0.1", "::1"), "refusing non-local test database"
     assert re.fullmatch(r"[A-Za-z0-9_]+_test", _u.path.lstrip("/")), "test database name must end in _test"
-    # Must be set BEFORE `app` is imported: the SQLAlchemy engine and settings are created at import time.
+    # Must be set BEFORE `app.main` is imported: it reads the settings for its middleware.
     os.environ["DATABASE_URL"] = PG_DSN.replace("postgresql://", "postgresql+psycopg://", 1)
     os.environ["REDIS_NODES"] = REDIS_NODES
     os.environ["CACHE_PROVIDER"] = "distributed"
@@ -43,6 +43,7 @@ if INTEGRATION:
     os.environ["CACHE_TTL_SECONDS"] = "300"
     os.environ["DB_QUERY_TIMEOUT_SECONDS"] = "0.5"      # fast deadline/breaker so hung-database tests are quick
     os.environ["DB_BREAKER_SECONDS"] = "1"
+    os.environ["SEARCH_RATE_LIMIT"] = "100000"           # the test client is a single address
 
 SEED_ROWS = [
     ("iphone 15 pro case", 987), ("iphone 14 pro max case", 908), ("iphone", 520), ("iphone 13 case", 381),

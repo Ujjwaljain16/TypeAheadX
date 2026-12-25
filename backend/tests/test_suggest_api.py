@@ -11,7 +11,6 @@ def test_health(client):
     data = response.json()
     assert data["status"] == "healthy"
     assert data["service"] == "typeaheadx-api"
-    assert data["phase"] == "phase-5"
 
 
 def test_valid_prefix(client):

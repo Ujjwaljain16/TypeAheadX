@@ -10,7 +10,7 @@ logging.basicConfig(
 
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI
 from fastapi.requests import Request
 from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
@@ -19,13 +19,15 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from .api.suggestions import router as suggestions_router, build_service, get_repository, get_guard
 from .api.cache import router as cache_router
-from .api.search import router as search_router, _metrics_payload
+from .api.search import router as search_router
+from .api.dependencies import require_debug_endpoints
 from .cache.factory import CacheFactory
 from .cache.metrics import CacheMetrics
 from .database.config import get_settings
 from .database.guard import DatabaseUnavailable
 from .write_buffer.batch_worker import batch_worker
 from .write_buffer.buffer import write_buffer
+from .write_buffer.metrics import write_metrics
 import asyncio
 import string
 
@@ -68,13 +70,6 @@ async def lifespan(app: FastAPI):
 app = FastAPI(title="TypeAheadX", version="1.0.0", lifespan=lifespan)
 
 _settings = get_settings()
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=[o.strip() for o in _settings.cors_origins.split(",") if o.strip()],
-    allow_credentials=False,  # no cookies/credentials are used; "*" + credentials is invalid per the CORS spec
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
 
 
 @app.exception_handler(SQLAlchemyError)
@@ -97,25 +92,28 @@ app.include_router(search_router, tags=["Search"])
 
 @app.get("/health")
 def health():
-    return {"status": "healthy", "service": "typeaheadx-api", "phase": "phase-5"}
+    return {"status": "healthy", "service": "typeaheadx-api"}
 
 
 @app.get("/ready", tags=["Health"])
 def ready():
-    """Readiness: the database (the source of truth) must answer. Cache problems only degrade performance."""
+    """Not ready only when neither the database nor the cache can answer: during a database outage every instance
+    would fail at once, and taking them all out of rotation would also stop the cached suggestions."""
     try:
         get_repository().ping()
     except Exception as exc:
         logger.error("readiness check failed: %s", type(exc).__name__)
+        if CacheFactory.get_cache().is_available():
+            return {"status": "degraded", "database": "unreachable"}
         return JSONResponse(status_code=503, content={"status": "not_ready", "database": "unreachable"})
     return {"status": "ready"}
 
-@app.get("/metrics", tags=["Metrics"])
+@app.get("/metrics", tags=["Metrics"], dependencies=[Depends(require_debug_endpoints)])
 async def unified_metrics():
     cache_data = CacheMetrics.get_metrics()
     return {
         "cache": cache_data,
-        "write_buffer": _metrics_payload(),
+        "write_buffer": write_metrics.payload(write_buffer.get_size()),
         "database_guard": get_guard().stats(),
     }
 
@@ -191,4 +189,12 @@ class TimingMiddleware:
 
 
 app.add_middleware(BodyLimitMiddleware, max_bytes=_settings.max_request_bytes)
+# wraps the body limit so that a browser can read its 413 response
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=[o.strip() for o in _settings.cors_origins.split(",") if o.strip()],
+    allow_credentials=False,  # no cookies/credentials are used; "*" + credentials is invalid per the CORS spec
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
 app.add_middleware(TimingMiddleware)  # added last => outermost, as the former @app.middleware("http") was
