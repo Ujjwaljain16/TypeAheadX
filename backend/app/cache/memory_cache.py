@@ -1,56 +1,53 @@
+import threading
 import time
-import logging
-from typing import Optional, Any, Dict, Tuple
+from collections import OrderedDict
+from typing import Any, Optional, Tuple
+
 from .base import CacheInterface
 from .metrics import CacheMetrics
 
-logger = logging.getLogger(__name__)
 
 class InMemoryCache(CacheInterface):
-    def __init__(self):
-        # Store as {key: (value, expire_at)}
-        self._store: Dict[str, Tuple[Any, float]] = {}
+    """Per-process LRU cache with TTL. Bounded: prefixes come from unauthenticated clients."""
+
+    def __init__(self, max_entries: int = 50_000):
+        self.max_entries = max_entries
+        self._store: "OrderedDict[str, Tuple[Any, float]]" = OrderedDict()  # key -> (value, expire_at)
+        self._lock = threading.Lock()
+
+    def is_available(self) -> bool:
+        return bool(self._store)
 
     def get(self, key: str) -> Optional[Any]:
-        try:
-            if key in self._store:
-                value, expire_at = self._store[key]
-                if time.time() > expire_at:
-                    # Expired
-                    del self._store[key]
-                    CacheMetrics.record_miss()
-                    return None
-                CacheMetrics.record_hit()
-                return value
-            
-            CacheMetrics.record_miss()
-            return None
-        except Exception as e:
-            logger.error(f"InMemoryCache error on get: {e}")
-            CacheMetrics.record_error()
-            return None
+        with self._lock:
+            value, expire_at = self._store.get(key, (None, 0.0))
+            hit = expire_at > time.monotonic()
+            if hit:
+                self._store.move_to_end(key)
+            else:
+                self._store.pop(key, None)
+        if hit:
+            CacheMetrics.record_hit()
+            return value
+        CacheMetrics.record_miss()
+        return None
 
     def set(self, key: str, value: Any, ttl_seconds: int) -> None:
-        try:
-            expire_at = time.time() + ttl_seconds
-            self._store[key] = (value, expire_at)
-            CacheMetrics.record_set()
-        except Exception as e:
-            logger.error(f"InMemoryCache error on set: {e}")
-            CacheMetrics.record_error()
+        with self._lock:
+            self._store[key] = (value, time.monotonic() + ttl_seconds)
+            self._store.move_to_end(key)
+            if len(self._store) > self.max_entries:
+                self._store.popitem(last=False)
+        CacheMetrics.record_set()
 
     def delete(self, key: str) -> None:
-        try:
-            if key in self._store:
-                del self._store[key]
-                CacheMetrics.record_delete()
-        except Exception as e:
-            logger.error(f"InMemoryCache error on delete: {e}")
-            CacheMetrics.record_error()
+        with self._lock:
+            deleted = self._store.pop(key, None) is not None
+        if deleted:
+            CacheMetrics.record_delete()
 
     def get_ttl(self, key: str) -> int:
-        if key in self._store:
-            _, expire_at = self._store[key]
-            remaining = int(expire_at - time.time())
-            return max(0, remaining)
-        return -2 # Key not found
+        with self._lock:
+            entry = self._store.get(key)
+        remaining = entry[1] - time.monotonic() if entry else 0.0
+        return int(remaining) if remaining > 0 else -2  # -2: key not found, as in Redis

@@ -54,5 +54,10 @@ class CircuitBreaker:
             self._probing = False
 
     @property
+    def is_healthy(self) -> bool:
+        """True unless a failure is still unresolved (open, or waiting for a successful probe)."""
+        return self._open_until == 0.0
+
+    @property
     def is_open(self) -> bool:
         return self._open_until != 0.0 and self._clock() < self._open_until

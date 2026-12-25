@@ -1,12 +1,12 @@
 import json
 import logging
-from typing import Optional, Any
+from typing import Any, Dict, Optional
 
-from app.database.config import get_settings
+from ..database.config import get_settings
 from .base import CacheInterface
 from .metrics import CacheMetrics
 from .consistent_hash_ring import ConsistentHashRing
-from .redis_node import RedisNode
+from .redis_node import RedisNode, parse_redis_address
 
 logger = logging.getLogger(__name__)
 
@@ -15,15 +15,16 @@ class DistributedCache(CacheInterface):
         settings = get_settings()
         
         # Determine virtual nodes
-        virtual_nodes = getattr(settings, "virtual_nodes", 150)
+        virtual_nodes = settings.virtual_nodes
         self._timeout = settings.redis_timeout_seconds
         self._breaker_seconds = settings.redis_breaker_seconds
         
         self.ring = ConsistentHashRing(virtual_nodes=virtual_nodes)
         self.nodes = {}
         
-        # Expected format: "redis-a:6379,redis-b:6380,redis-c:6381"
-        nodes_config = getattr(settings, "redis_nodes", "localhost:6379,localhost:6380,localhost:6381")
+        # Comma-separated host:port or redis[s]://user:password@host:port/db entries. A bad entry stops the
+        # application: instances that disagree about the ring would not see each other's invalidations.
+        nodes_config = settings.redis_nodes
         if not nodes_config:
             logger.warning("REDIS_NODES is empty. DistributedCache will operate with 0 nodes.")
             return
@@ -33,20 +34,18 @@ class DistributedCache(CacheInterface):
             if not node_str:
                 continue
                 
-            parts = node_str.split(":")
-            if len(parts) == 2:
-                host, port_str = parts
-                port = int(port_str)
-                name = f"redis-{chr(97 + port - 6379)}" if host == "localhost" and 6379 <= port <= 6381 else f"{host}:{port}"
-                self._add_node(name, host, port)
-            else:
-                logger.error(f"Invalid node configuration: {node_str}")
+            address = parse_redis_address(node_str)
+            host, port = address["host"], address["port"]
+            name = f"redis-{chr(97 + port - 6379)}" if host == "localhost" and 6379 <= port <= 6381 else f"{host}:{port}"
+            self._add_node(name, address)
 
-    def _add_node(self, name: str, host: str, port: int) -> None:
+    def _add_node(self, name: str, address: Dict[str, Any]) -> None:
         # Add physical node to the ring and create its client (never fails: connection is lazy)
         self.ring.add_node(name)
-        self.nodes[name] = RedisNode(name=name, host=host, port=port, timeout=self._timeout,
-                                     breaker_seconds=self._breaker_seconds)
+        self.nodes[name] = RedisNode(name=name, timeout=self._timeout, breaker_seconds=self._breaker_seconds, **address)
+
+    def is_available(self) -> bool:
+        return any(node.is_healthy for node in self.nodes.values())
 
     def _get_node_client(self, key: str) -> Optional[RedisNode]:
         position = self.ring.get_node(key)
