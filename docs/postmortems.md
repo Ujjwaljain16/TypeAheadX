@@ -60,7 +60,8 @@ The project began as a prototype that *described* a lot of good engineering (act
 * **Symptom.** A single 50 MB `POST /search` was accepted (HTTP 200, +147 MB server memory, queued as one 50 MB "query"); the write buffer grew without bound while the database was frozen (82 → 112 MB for 150 000 unique strings).
 * **Fix.** 16 KiB body limit (also for chunked bodies), 200-char query limit, 50 000-distinct buffer cap with explicit 503 backpressure. Same experiment afterwards: 83 → 99 MB, every accepted event persisted.
 * **Trade-off.** Under an extreme flood the service now *sheds* new distinct queries instead of buffering without limit.
-* **Still open.** No authentication or rate limiting — anyone can inject suggestions. That needs a gateway/product decision.
+* **Later.** Per-client rate limit on `/search` (`SEARCH_RATE_LIMIT`, 30/min) and CORS restricted to configured origins.
+* **Still open.** No authentication: a distributed client can still inject suggestions. That needs a gateway/product decision.
 * **Lesson.** Every structure that user input can grow needs a bound and an explicit overflow behaviour.
 
 ## 9. The frontend that only built on Windows  (F-20)
@@ -110,6 +111,12 @@ This one is about the instruments, not the product — and it shaped every numbe
 | F-26 | Medium | Cache invalidation and flush are slow (≈ 0.5 s per 100 queries) because of per-key round trips | measured | Fixed+measured |
 | F-27 | Medium | No protection against a frozen (black-holed) database: requests hang | measured | Fixed for reads (follow-up commit) / writes deliberately unchanged |
 | F-28 | Medium | Dependencies pinned to versions with 12 known vulnerabilities | measured (`pip-audit`) | Fixed+verified |
-| F-29 | Low | Unknown/unset `CACHE_PROVIDER` silently falls back to an unbounded per-process in-memory cache | static | Open (documented) |
+| F-29 | Low | Unknown/unset `CACHE_PROVIDER` silently falls back to an unbounded per-process in-memory cache | static | Fixed (validated setting, LRU bound) |
 | F-30 | Info | `total_results` reports the number of returned rows (≤ 10), not matches | static | Doc |
 | F-31 | Info | Cache-aside race window after invalidation (bounded by TTL) | static | Open (accepted, documented) |
+| F-32 | Critical | Reads and flushes fail for rows untouched for ~62 days: `exp()` underflow error | reproduced | Fixed+verified |
+| F-33 | High | A one-query batch is dropped as a "bad row" after a lost connection | reproduced | Fixed+verified |
+| F-34 | High | Lost commit acknowledgement double counts the batch | reproduced | Fixed+verified |
+| F-35 | High | Credentials, TLS and database number in `REDIS_URL` silently ignored | reproduced | Fixed+verified |
+| F-36 | High | UI: Enter submits a stale highlighted suggestion; success shown for rejected searches | reproduced | Fixed+verified |
+| F-37 | Medium | `migrate.py` exits 0 on failure; `ingest.py` ignores `.env` and doubles counts on a re-run | reproduced | Fixed+verified |

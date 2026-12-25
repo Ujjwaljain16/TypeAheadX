@@ -7,7 +7,7 @@ account for most reads. A cache hit costs one Redis `GET` (≈ 0.3 ms) and no da
 is lower on hits, and the database never sees the popular prefixes.
 
 ## Pattern: cache-aside, one JSON document per prefix
-* Key `suggestion:<normalised prefix>` (single function `services.normalization.suggestion_cache_key`, shared by reads, invalidation and the debug endpoint — a mismatch between the read and the invalidation key once made invalidation a silent no-op, see [lessons](./lessons-learned.md)).
+* Key `suggestion:<normalised prefix>` (single function `utils.normalization.suggestion_cache_key`, shared by reads, invalidation and the debug endpoint — a mismatch between the read and the invalidation key once made invalidation a silent no-op, see [lessons](./lessons-learned.md)).
 * Value: the complete response body (`{"prefix": …, "total_results": …, "suggestions": [...]}`), served verbatim on a hit. Entries that do not look like a response document are treated as misses.
 * TTL 300 s; empty results are cached as well (negative caching).
 * Only the default `LIMIT` is cached (the key does not encode the limit).

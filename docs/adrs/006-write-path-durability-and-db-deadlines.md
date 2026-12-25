@@ -12,7 +12,7 @@ Two coupled questions:
 ### Writes: in-memory aggregation, at-most-once, no deadline
 * Buffer in process memory (bounded, 50 000 distinct queries; overflow ⇒ explicit `503 + Retry-After`), flush as one atomic statement every 10 s / 100 distinct queries.
 * A crash loses ≤ one flush window (≈ 10 s) of counter increments. **Accepted:** the counters are popularity statistics, not financial data; a journal or message broker was not introduced because the measured exposure (≤ 10 s of increments) does not justify the operational cost. Revisit if counters ever feed something that must be exact.
-* Failures: unreachable database ⇒ re-queue the uncommitted remainder (bounded); batch rejected while the database is reachable ⇒ bisect and drop only the bad row; committed ⇒ never re-queue.
+* Failures are classified by SQLSTATE: a row-level error (classes 22, 23, 54) ⇒ bisect and drop only the bad row; any other database error ⇒ re-queue the uncommitted remainder (bounded); committed ⇒ never re-queue; `COMMIT` itself failed ⇒ outcome unknown, count as dropped, never re-queue. (Until December 2026 a successful ping after the failure was taken as proof of a bad row: a dropped connection could discard a one-query batch, and a lost commit acknowledgement double counted.)
 * **Writes get no deadline.** If a write times out client-side, the statement may still execute when the database resumes; retrying or re-queueing it would double count. Blocking (at-most-once) is the safe behaviour; the bounded buffer protects memory meanwhile. A deadline for writes would need an idempotency key (e.g. a batch id stored in the same transaction).
 
 ### Reads: deadline + bulkhead + circuit breaker (`database/guard.py`)
