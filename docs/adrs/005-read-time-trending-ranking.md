@@ -16,6 +16,8 @@ ADR-003 stores a decayed `recent_count` per query, updated when a query is flush
 ## Decision
 Option 3. β = `TRENDING_BETA` (10), λ = `TRENDING_LAMBDA` (0.5 / hour, shared with the write path so both sides decay identically). Ties fall back to `historical_count DESC, query ASC`, so rows that were never searched through `/search` (`recent_count = 0`, i.e. the whole loaded dataset) sort exactly as before. The displayed count stays `historical_count`. The expression index is dropped (`schema.sql`, `migrate.py`): an index cannot express a time-dependent score, and the prefix index narrows the candidate rows before the expression is evaluated.
 
+The exponent is capped at 100. PostgreSQL's `exp()` raises "value out of range: underflow" rather than returning 0, so without the cap every query matching a row untouched for ~62 days (λ = 0.5) failed.
+
 ## Consequences
 **Positive:** a query searched ~120 times jumps above far more popular ones and fades by itself (verified end-to-end: 120 searches → flush → rank 1 although its count is 347 < 987; with no new writes it returns to its old rank as `exp(−λΔt)` decays). No cron job.
 **Negative:** the score is computed for every row matching the prefix — worst case the 1-character prefix (6 177 rows): 4.4 → 5.2 ms (+0.8 ms, same plan); typical prefixes unchanged (0.27 ms). Results are cached, so a trend becomes visible after the next invalidation (seconds) and an old order can survive ≤ 300 s in the invalidation race.

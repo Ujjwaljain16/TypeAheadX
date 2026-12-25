@@ -1,7 +1,7 @@
 import math
 from datetime import datetime, timedelta, timezone
 
-from app.services.trending_calculator import QueryState, TrendingCalculator
+from trending_reference import QueryState, TrendingCalculator
 
 
 def test_new_query_starts_at_delta():

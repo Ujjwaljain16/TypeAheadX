@@ -1,15 +1,14 @@
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel
 from typing import Optional, Dict
-
-from fastapi import HTTPException
 
 from ..cache.factory import CacheFactory
 from ..cache.metrics import CacheMetrics
 from ..database.config import get_settings
-from ..services.normalization import normalize_text, suggestion_cache_key
+from ..utils.normalization import normalize_text, suggestion_cache_key
+from .dependencies import require_debug_endpoints
 
-router = APIRouter(prefix="/cache", tags=["cache"])
+router = APIRouter(prefix="/cache", tags=["cache"], dependencies=[Depends(require_debug_endpoints)])
 
 class CacheDebugResponse(BaseModel):
     prefix: str
@@ -34,12 +33,9 @@ class CacheMetricsResponse(BaseModel):
 
 @router.get("/debug", response_model=CacheDebugResponse)
 def cache_debug(prefix: str = Query(..., description="Prefix to check in cache")):
-    settings = get_settings()
-    if not settings.enable_debug_endpoints:
-        raise HTTPException(status_code=404, detail="Not Found")
     cache = CacheFactory.get_cache()
     key = suggestion_cache_key(normalize_text(prefix))
-    provider = settings.cache_provider
+    provider = get_settings().cache_provider
     
     # If using distributed cache, we have rich debug info
     if hasattr(cache, "get_debug_info"):
@@ -68,8 +64,6 @@ def cache_debug(prefix: str = Query(..., description="Prefix to check in cache")
 
 @router.get("/metrics", response_model=CacheMetricsResponse)
 def cache_metrics():
-    if not get_settings().enable_debug_endpoints:
-        raise HTTPException(status_code=404, detail="Not Found")
     metrics = CacheMetrics.get_metrics()
     provider = get_settings().cache_provider
     

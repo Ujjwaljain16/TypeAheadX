@@ -19,7 +19,7 @@ occupied on the benchmark machine. Data lives on `tmpfs` — `docker stop` of th
 ```bash
 python -m venv .venv
 .venv/Scripts/pip install -r backend/requirements-dev.txt -r benchmarks/requirements.txt
-# or the exact, vulnerability-checked set:  pip install -r backend/requirements-lock.txt
+# or the exact, vulnerability-checked set:  pip install -r backend/requirements-dev-lock.txt
 ```
 The original `requirements.txt` did **not** install a runnable app (`redis` missing) — finding F-01.
 
@@ -33,16 +33,16 @@ source benchmarks/env.sh
 ```bash
 cd backend
 source ../benchmarks/env.sh                      # sets TAX_TEST_PG_DSN / TAX_TEST_REDIS_NODES
-../.venv/Scripts/python -m pytest tests -q       # 136 tests (71 need no services; 65 integration)
+../.venv/Scripts/python -m pytest tests -q       # 181 tests (107 need no services; 74 integration)
 ../.venv/Scripts/python -m pytest tests -q --cov=app --cov-report=term-missing
-# without the two variables the 58 integration tests are skipped with an explicit reason
-../.venv/Scripts/python ../benchmarks/mutation_smoke.py     # 12 re-introduced defects, all must be KILLED
+# without the two variables the 74 integration tests are skipped with an explicit reason
+../.venv/Scripts/python ../benchmarks/mutation_smoke.py     # 17 re-introduced defects, all must be KILLED
 ```
 Integration tests create/use database `typeaheadx_test` and **flush the Redis nodes listed** — they refuse to
 run against a database whose name does not end in `_test` or a non-local host.
 
 Static analysis: `python -m bandit -r backend/app`, `python -m ruff check backend/app --select F,B,S`,
-`python -m pip_audit -r backend/requirements-lock.txt --no-deps`, frontend `npx tsc --noEmit && npm run lint`.
+`python -m pip_audit -r backend/requirements-dev-lock.txt --no-deps`, frontend `npx tsc --noEmit && npm run lint`.
 
 ## 5. Baseline checkout
 ```bash

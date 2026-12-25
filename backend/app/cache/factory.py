@@ -14,7 +14,8 @@ class CacheFactory:
 
         from ..database.config import get_settings
         
-        provider_name = get_settings().cache_provider.lower()
+        settings = get_settings()
+        provider_name = settings.cache_provider
         
         if provider_name == "redis":
             from .redis_cache import RedisCache
@@ -25,7 +26,7 @@ class CacheFactory:
             logger.info("CacheFactory: Using Distributed Redis cache")
             cls._instance = DistributedCache()
         else:
-            logger.warning(f"CacheFactory: Unknown provider '{provider_name}', falling back to InMemoryCache")
-            cls._instance = InMemoryCache()
+            logger.info("CacheFactory: Using in-memory cache")
+            cls._instance = InMemoryCache(max_entries=settings.memory_cache_max_entries)
             
         return cls._instance

@@ -216,3 +216,34 @@ def test_a_failed_operation_is_bounded_by_the_timeout_not_multiplied_by_client_r
         assert time.perf_counter() - t0 < 1.0
     finally:
         s.close()
+
+
+# --- addresses: nothing in them may be ignored silently ---------------------------------------
+def test_redis_url_credentials_tls_and_database_reach_the_client(monkeypatch):
+    from app.cache import redis_cache as rc
+    monkeypatch.setattr(rc, "get_settings", lambda: Settings(REDIS_URL="rediss://us%40er:p%3Aw@h:7000/2"))
+    kw = rc.RedisCache().nodes["redis"].client.kw
+    assert (kw["username"], kw["password"], kw["db"], kw["ssl"]) == ("us@er", "p:w", 2, True)
+
+
+def test_redis_nodes_accepts_urls_and_keeps_the_password_out_of_the_node_name(monkeypatch):
+    monkeypatch.setattr(dc, "get_settings", lambda: Settings(REDIS_NODES="h:1,redis://:secret@h:2"))
+    c = dc.DistributedCache()
+    assert list(c.nodes) == ["h:1", "h:2"] and c.nodes["h:2"].client.kw["password"] == "secret"
+
+
+@pytest.mark.parametrize("bad", ["h:port", "http://h:1", "redis://:secret@h:1/x", "redis://:secret@h:1?ssl_cert_reqs=none", ":1"])
+def test_a_bad_redis_address_stops_startup_without_leaking_the_password(monkeypatch, bad):
+    monkeypatch.setattr(dc, "get_settings", lambda: Settings(REDIS_NODES=bad))
+    with pytest.raises(ValueError) as e:
+        dc.DistributedCache()
+    assert "secret" not in str(e.value)
+
+
+def test_cache_is_available_while_any_node_is_healthy(monkeypatch):
+    c = cache(monkeypatch)
+    for port in (1, 2):
+        c.nodes[f"h:{port}"].record_failure()
+    assert c.is_available()
+    c.nodes["h:3"].record_failure()
+    assert not c.is_available()

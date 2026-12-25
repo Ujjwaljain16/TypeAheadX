@@ -61,7 +61,8 @@ export function useSuggestions(debouncedQuery: string, skipQuery: string | null 
   const isCurrent = result.query === debouncedQuery;
 
   return {
-    suggestions: isEmpty ? EMPTY.suggestions : result.suggestions,
+    // never the previous query's list: it could be picked with the keyboard while the new one is loading
+    suggestions: !isEmpty && (isCurrent || isSkipped) ? result.suggestions : EMPTY.suggestions,
     isLoading: !isEmpty && !isSkipped && !isCurrent,
     error: !isEmpty && isCurrent ? result.error : null,
   };

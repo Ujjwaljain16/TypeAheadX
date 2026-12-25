@@ -1,9 +1,14 @@
 """BatchWorker behaviour with fake collaborators (no database, no Redis)."""
+import threading
 import time
+
+import pytest
+from sqlalchemy.exc import OperationalError
 
 from app.cache.base import CacheInterface
 from app.database.config import Settings
-from app.services.normalization import suggestion_cache_key
+from app.utils.normalization import suggestion_cache_key
+from app.repositories.query_repository import CommitOutcomeUnknown
 from app.services.suggestion_service import SuggestionService
 from app.write_buffer.batch_worker import BatchWorker
 from app.write_buffer.buffer import WriteBuffer
@@ -195,3 +200,74 @@ def test_loop_flushes_by_size_threshold_and_survives_exceptions():
     w._stop_event.set()
     w._thread.join(3)
     assert w.repository.rows == {"a": 1, "b": 1}      # loop survived the first exception and retried
+
+
+# --- which failures may drop events ---------------------------------------------------------
+class DriverError(Exception):
+    def __init__(self, sqlstate=None):
+        self.sqlstate = sqlstate
+
+
+def fail_once(repo, exc):
+    real = repo.apply_search_counts
+    pending = [exc]
+
+    def apply(counts, lam):
+        if pending:
+            raise pending.pop()
+        real(counts, lam)
+    repo.apply_search_counts = apply
+
+
+@pytest.mark.parametrize("sqlstate", [None, "57P01", "40P01", "25006", "53100"])
+def test_a_single_query_batch_survives_an_error_that_is_not_about_the_row(sqlstate):
+    """Regression: a dropped connection followed by a successful ping discarded the batch as a bad row."""
+    w, buf = make()
+    fail_once(w.repository, OperationalError("INSERT", {}, DriverError(sqlstate)))
+    for _ in range(25):
+        buf.increment("solo")
+    w.flush()
+    assert buf.get_size() == 1 and w.metrics.get_snapshot().events_dropped == 0
+    w.flush()
+    assert w.repository.rows == {"solo": 25}
+
+
+@pytest.mark.parametrize("sqlstate", ["22003", "23514", "54000"])
+def test_a_row_error_drops_the_row(sqlstate):
+    w, buf = make()
+    fail_once(w.repository, OperationalError("INSERT", {}, DriverError(sqlstate)))
+    buf.increment("bad")
+    w.flush()
+    assert buf.get_size() == 0 and w.metrics.get_snapshot().events_dropped == 1
+
+
+def test_an_unknown_commit_outcome_is_not_retried():
+    w, buf = make()
+    fail_once(w.repository, CommitOutcomeUnknown())
+    for q in ["a", "a", "b"]:
+        buf.increment(q)
+    w.flush()
+    w.flush()
+    assert w.repository.rows == {} and buf.get_size() == 0
+    assert w.metrics.get_snapshot().events_dropped == 3
+
+
+def test_stop_returns_even_if_the_database_hangs():
+    release = threading.Event()
+    w, buf = make()
+    w.stop_timeout_seconds = 0.3
+    w.repository.apply_search_counts = lambda counts, lam: release.wait(10)
+    buf.increment("x")
+    started = time.monotonic()
+    w.stop()
+    assert time.monotonic() - started < 3
+    release.set()
+
+
+def test_invalidation_is_chunked():
+    cache = FakeCache()
+    sizes = []
+    cache.delete_many = lambda keys: sizes.append(len(keys))
+    w, _ = make(cache=cache)
+    w._invalidate_cache([f"{i:05d}" for i in range(1200)])
+    assert len(sizes) == 3 and max(sizes) <= 500 * 5

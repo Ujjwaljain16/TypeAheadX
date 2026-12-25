@@ -14,10 +14,11 @@ A user selecting a suggestion (`POST /search`) increments a popularity counter a
 ## Failure handling
 | Case | Behaviour |
 |---|---|
-| database reachable, batch rejected (e.g. an unindexable row) | bisect the batch, persist everything else, drop and count only the offending row |
-| database unreachable | the uncommitted remainder is merged back into the buffer (bounded) and retried on the next tick |
+| row-level error (SQLSTATE class 22, 23 or 54, e.g. an unindexable row) | bisect the batch, persist everything else, drop and count only the offending row |
+| any other database error (connection lost, deadlock, read-only standby, disk full) | the uncommitted remainder is merged back into the buffer (bounded) and retried on the next tick |
+| `COMMIT` itself fails | the outcome is unknown: counted as dropped, never retried (at-most-once) |
 | commit succeeded, invalidation fails | never re-queued (that would double count); stale entries expire by TTL |
-| graceful shutdown | final flush, also if the loop thread died |
+| graceful shutdown | final flush, also if the loop thread died; gives up after 25 s if the database hangs |
 | crash / `SIGKILL` | up to one flush window (≈ 10–11 s) of increments is lost |
 | database frozen | the flush blocks (no deadline, by design — see [ADR-006](./adrs/006-write-path-durability-and-db-deadlines.md)); the buffer cap protects memory; events persist after recovery |
 
@@ -26,4 +27,4 @@ A user selecting a suggestion (`POST /search`) increments a popularity counter a
 * Write reduction depends on skew. A *simulation* (`benchmarks/simulations/write_sensitivity.py`: seeded, size-triggered only, counts rows) gives ≈ 63 % / 69 % / 95 % fewer row writes at buffer size 100 for Zipf α = 1.1 / 1.3 / 1.8, with diminishing returns for larger buffers at the price of staleness (a bigger buffer delays invalidation). Treat these as upper bounds for row writes; the real system issues one *statement* per flush regardless of size.
 
 ## Observability
-`GET /write/metrics` and `/metrics`: `searches_received`, `flushes_executed`, `db_writes_executed/avoided`, `buffer_current_size`, `flush_failures`, `events_requeued`, `events_dropped`, `last/max_flush_duration_ms`.
+`GET /write/metrics` and `/metrics`: `searches_received`, `flushes_executed`, `db_writes_executed/avoided`, `buffer_current_size`, `flush_failures`, `events_requeued`, `events_dropped`, `last/max_flush_duration_ms`. Both return 404 when `ENABLE_DEBUG_ENDPOINTS=false`.

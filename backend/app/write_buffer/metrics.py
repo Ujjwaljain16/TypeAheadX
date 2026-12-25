@@ -53,5 +53,22 @@ class WriteMetrics:
             # Return a copy to avoid threading issues
             return WriteMetricsData(**vars(self.data))
 
+    def payload(self, buffer_size: int) -> dict:
+        """The JSON document served by /write/metrics and /metrics."""
+        snapshot = self.get_snapshot()
+        return {
+            "searches_received": snapshot.searches_received,
+            "flushes_executed": snapshot.flushes_executed,
+            "db_writes_executed": snapshot.db_writes_executed,
+            "db_writes_avoided": snapshot.db_writes_avoided,
+            "write_reduction_percent": round(snapshot.write_reduction_percent, 2),
+            "buffer_current_size": buffer_size,
+            "flush_failures": snapshot.flush_failures,
+            "events_requeued": snapshot.events_requeued,
+            "events_dropped": snapshot.events_dropped,
+            "last_flush_duration_ms": round(snapshot.last_flush_duration_ms, 2),
+            "max_flush_duration_ms": round(snapshot.max_flush_duration_ms, 2),
+        }
+
 # Singleton instance
 write_metrics = WriteMetrics()

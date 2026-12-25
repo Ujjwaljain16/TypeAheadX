@@ -113,6 +113,11 @@ def test_ready_reports_database_health(client, monkeypatch):
     def boom(self):
         raise OperationalError("SELECT 1", {}, Exception("db down"))
     monkeypatch.setattr(query_repository.QueryRepository, "ping", boom)
+    r = client.get("/ready")                             # cached suggestions are still served: stay in rotation
+    assert r.status_code == 200 and r.json() == {"status": "degraded", "database": "unreachable"}
+
+    from app.cache.factory import CacheFactory
+    monkeypatch.setattr(type(CacheFactory.get_cache()), "is_available", lambda self: False)
     assert client.get("/ready").status_code == 503
 
 
@@ -127,13 +132,14 @@ def test_database_outage_maps_to_503_not_a_stack_trace(client, monkeypatch):
 
 
 def test_debug_endpoints_can_be_disabled(client, monkeypatch):
-    from app.api import cache as cache_api
-    from app.database.config import Settings
+    from app.database.config import Settings, get_settings
+    from app.main import app
 
     assert client.get("/cache/debug", params={"prefix": "iph"}).status_code == 200
-    monkeypatch.setattr(cache_api, "get_settings", lambda: Settings(ENABLE_DEBUG_ENDPOINTS="false"))
+    monkeypatch.setitem(app.dependency_overrides, get_settings, lambda: Settings(ENABLE_DEBUG_ENDPOINTS="false"))
     assert client.get("/cache/debug", params={"prefix": "iph"}).status_code == 404
-    assert client.get("/cache/metrics").status_code == 404
+    for path in ("/cache/metrics", "/write/metrics", "/metrics"):
+        assert client.get(path).status_code == 404, path
 
 
 def test_cache_debug_uses_the_normalized_key(client):
@@ -141,10 +147,30 @@ def test_cache_debug_uses_the_normalized_key(client):
     assert client.get("/cache/debug", params={"prefix": " IPH "}).json()["exists"] is True
 
 
-def test_cors_has_no_credentials_with_wildcard_origin(client):
-    r = client.options("/suggest", headers={"Origin": "http://evil.example", "Access-Control-Request-Method": "GET"})
-    assert r.headers["access-control-allow-origin"] == "*"
+def test_cors_allows_only_the_configured_origin(client):
+    preflight = {"Access-Control-Request-Method": "GET"}
+    r = client.options("/suggest", headers={"Origin": "http://localhost:3000", **preflight})
+    assert r.headers["access-control-allow-origin"] == "http://localhost:3000"
     assert "access-control-allow-credentials" not in r.headers
+    r = client.options("/suggest", headers={"Origin": "http://evil.example", **preflight})
+    assert "access-control-allow-origin" not in r.headers
+
+
+def test_body_limit_response_is_readable_by_the_browser(client):
+    r = client.post("/search", content=b"x" * 20_000, headers={"Origin": "http://localhost:3000"})
+    assert r.status_code == 413 and r.headers["access-control-allow-origin"] == "http://localhost:3000"
+
+
+def test_search_is_rate_limited_per_client(client, monkeypatch):
+    from app.api.dependencies import get_search_limiter
+    from app.main import app
+    from app.utils.rate_limit import RateLimiter
+
+    limiter = RateLimiter(2)
+    monkeypatch.setitem(app.dependency_overrides, get_search_limiter, lambda: limiter)
+    codes = [client.post("/search", json={"query": "limited"}).status_code for _ in range(4)]
+    assert codes == [200, 200, 429, 429]
+    assert client.get("/suggest", params={"q": "iph"}).status_code == 200     # reads are not limited
 
 
 def test_metrics_endpoints_expose_new_write_counters(client):
@@ -226,7 +252,7 @@ def test_hung_database_fails_fast_with_503_while_cached_prefixes_keep_working(cl
         assert client.get("/suggest", params={"q": f"uncached-{i}"}).status_code == 503
     assert time.perf_counter() - t0 < 2.0
     assert q(client, "iph")                                     # cache hits are unaffected by the dead database
-    assert client.get("/ready").status_code == 503
+    assert client.get("/ready").json()["status"] == "degraded"
     assert guard.stats()["timeouts"] >= 1 and guard.stats()["rejected_breaker_open"] >= 30
     assert client.get("/metrics").json()["database_guard"]["breaker_open"] is True
 

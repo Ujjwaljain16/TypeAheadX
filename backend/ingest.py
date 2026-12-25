@@ -2,16 +2,21 @@ from __future__ import annotations
 
 import argparse
 import csv
-import os
 import sys
 import tempfile
 import psycopg
 from pathlib import Path
 from typing import Iterable, TextIO
 
+from app.database.config import get_settings
+
 SCHEMA_PATH = Path(__file__).with_name("schema.sql")
-DEFAULT_DSN = os.getenv("DATABASE_URL", "postgresql://postgres:postgres@localhost:5433/typeaheadx")
 DEFAULT_INPUT = Path(__file__).resolve().parent.parent / "data" / "processed" / "queries.csv"
+
+
+def default_dsn() -> str:
+    """The application's DATABASE_URL (environment or .env) without the SQLAlchemy driver suffix."""
+    return get_settings().database_url.replace("postgresql+psycopg://", "postgresql://", 1)
 
 
 def load_schema(dsn: str) -> None:
@@ -77,7 +82,8 @@ def ingest_csv(dsn: str, handle: TextIO) -> int:
                 FROM queries_ingest_stage
                 GROUP BY query
                 ON CONFLICT (query)
-                DO UPDATE SET historical_count = queries.historical_count + EXCLUDED.historical_count;
+                -- not a sum: loading the same file twice must not double every count
+                DO UPDATE SET historical_count = GREATEST(queries.historical_count, EXCLUDED.historical_count);
                 """)
             conn.commit()
     finally:
@@ -88,7 +94,7 @@ def ingest_csv(dsn: str, handle: TextIO) -> int:
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Load query,count rows into PostgreSQL")
-    parser.add_argument("--dsn", default=DEFAULT_DSN, help="PostgreSQL connection string")
+    parser.add_argument("--dsn", default=None, help="PostgreSQL connection string (default: DATABASE_URL)")
     parser.add_argument(
         "--input",
         default=str(DEFAULT_INPUT),
@@ -99,10 +105,11 @@ def parse_args() -> argparse.Namespace:
 
 def main() -> None:
     args = parse_args()
+    dsn = args.dsn or default_dsn()
     input_handle = open_input(args.input)
     try:
-        load_schema(args.dsn)
-        loaded_rows = ingest_csv(args.dsn, input_handle)
+        load_schema(dsn)
+        loaded_rows = ingest_csv(dsn, input_handle)
     finally:
         if input_handle is not sys.stdin:
             input_handle.close()

@@ -33,8 +33,8 @@ flowchart TB
 
 | Layer | Module | Responsibility |
 |---|---|---|
-| API | `api/suggestions.py`, `api/search.py`, `api/cache.py`, `main.py` | validation, HTTP mapping (400 / 413 / 503), `/ready`, `/metrics`, lifespan (start-up warm-up, final flush on shutdown) |
-| Service | `services/suggestion_service.py`, `services/normalization.py` | one normaliser for reads, writes, cache keys and invalidation; cache-aside; single-flight |
+| API | `api/suggestions.py`, `api/search.py`, `api/cache.py`, `main.py` | validation, HTTP mapping (400 / 413 / 429 / 503), `/ready`, `/metrics`, lifespan (start-up warm-up, final flush on shutdown) |
+| Service | `services/suggestion_service.py`, `utils/normalization.py` | one normaliser for reads, writes, cache keys and invalidation; cache-aside; single-flight |
 | Cache | `cache/distributed_cache.py`, `redis_node.py`, `consistent_hash_ring.py` | routing, per-node breaker, short timeouts, no client retries, batched deletes |
 | Persistence | `repositories/query_repository.py`, `database/{session,guard,config}.py` | prefix query + ranking SQL, atomic upsert, deadline/bulkhead/breaker on reads |
 | Write path | `write_buffer/{buffer,batch_worker,metrics}.py` | aggregation, flush policy, failure handling, invalidation |
@@ -53,7 +53,7 @@ exist; the earlier expression index on the trending score had zero scans and can
 
 ## 3. Read path (`GET /suggest?q=`)
 
-1. **Validate/normalise** (`normalization.validate_text`): NFC → lower-case → trim/collapse whitespace; empty → 400; > 64 chars → 400; control characters or lone surrogates → 400.
+1. **Validate/normalise** (`normalization.validate_text`): drop invisible characters (zero-width space, bidi controls …) → NFC → lower-case → NFC → trim/collapse whitespace; empty → 400; > 64 chars → 400; control characters or lone surrogates → 400.
 2. **Cache lookup:** key `suggestion:<normalised prefix>` → ring → owning Redis node → value is the *complete JSON response*; a hit is returned as-is (no re-validation).
 3. **Miss:** `_single_flight` — the first request for a key becomes the *leader*; concurrent identical requests wait (≤ 5 s) for its result. The leader calls PostgreSQL through the guard, stores the document (`SET … EX 300`) and wakes the followers.
 4. **Query:** `WHERE query LIKE :escaped_prefix% ESCAPE '\' ORDER BY score DESC, historical_count DESC, query ASC LIMIT 10` where `score = historical_count + β·recent_count·e^(−λ·Δt)`. `%`, `_`, `\` typed by users are escaped, so they match literally.
@@ -84,12 +84,12 @@ sequenceDiagram
 ```
 
 * **Atomicity & concurrency:** the merge happens in SQL under row locks (`historical_count = queries.historical_count + EXCLUDED…`, decay computed on the database clock), rows ordered consistently → concurrent flushers (several workers/instances) neither lose updates nor deadlock.
-* **Failure handling:** database reachable but the batch fails → bisect to isolate the unpersistable row, drop only it (`events_dropped`). Database unreachable → the uncommitted remainder is re-queued (bounded). A successful commit is never followed by a re-queue (no double counting). Graceful shutdown flushes once more.
+* **Failure handling:** classified by SQLSTATE. A row-level error (classes 22, 23, 54) → bisect to isolate the unpersistable row, drop only it (`events_dropped`). Any other database error (connection lost, deadlock, read-only standby, disk full) → the uncommitted remainder is re-queued (bounded). `COMMIT` itself fails → the outcome is unknown, so the batch is counted as dropped and never retried. A successful commit is never followed by a re-queue (no double counting). Graceful shutdown flushes once more, within 25 s even if the database hangs.
 * **Durability:** the buffer is process memory. `kill -9` loses ≤ one flush window (~10 s). The flush path is intentionally **not** deadline-guarded: a timed-out write may still execute later, so retrying it would double count ([ADR-006](./adrs/006-write-path-durability-and-db-deadlines.md)).
 
 ## 5. Ranking
 
-`score = historical_count + β·recent_count·e^(−λ·hours)` (β = 10, λ = 0.5 per hour by default). `recent_count` is rewritten only when a query is flushed (decayed to that moment, plus the new searches); the *read* applies the remaining decay. Queries never searched through `/search` have `recent_count = 0` and rank exactly by `historical_count`. Cached results keep their order for ≤ 300 s.
+`score = historical_count + β·recent_count·e^(−λ·hours)` (β = 10, λ = 0.5 per hour by default). `recent_count` is rewritten only when a query is flushed (decayed to that moment, plus the new searches); the *read* applies the remaining decay. The exponent is capped at 100 because PostgreSQL's `exp()` raises an underflow error instead of returning 0, which would break every row untouched for ~62 days. Queries never searched through `/search` have `recent_count = 0` and rank exactly by `historical_count`. Cached results keep their order for ≤ 300 s.
 
 ## 6. Cache and consistency
 

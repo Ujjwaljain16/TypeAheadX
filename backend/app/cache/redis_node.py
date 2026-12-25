@@ -1,5 +1,7 @@
 import logging
 import time
+from typing import Any, Dict
+from urllib.parse import unquote, urlsplit
 
 import redis
 from redis.backoff import NoBackoff
@@ -8,6 +10,31 @@ from redis.retry import Retry
 from ..utils.breaker import CircuitBreaker
 
 logger = logging.getLogger(__name__)
+
+
+def parse_redis_address(address: str) -> Dict[str, Any]:
+    """``host:port`` or ``redis[s]://[user:password@]host[:port][/db]`` -> keyword arguments for ``redis.Redis``.
+
+    Raises ``ValueError`` for anything else: ignoring a part of the address would mean silently connecting without
+    TLS or credentials. The message never contains the address, it may include a password."""
+    try:
+        url = urlsplit(address if "://" in address else f"redis://{address}")
+        port = url.port or 6379
+        db = int(url.path.strip("/") or 0)
+    except ValueError:
+        raise ValueError("invalid Redis address: port and database must be numbers") from None
+    if url.scheme not in ("redis", "rediss") or not url.hostname or url.query or url.fragment:
+        raise ValueError("invalid Redis address: expected host:port or redis[s]://[user:password@]host[:port][/db]")
+    options: Dict[str, Any] = {"host": url.hostname, "port": port}
+    if db:
+        options["db"] = db
+    if url.username:
+        options["username"] = unquote(url.username)
+    if url.password:
+        options["password"] = unquote(url.password)
+    if url.scheme == "rediss":
+        options["ssl"] = True
+    return options
 
 
 class RedisNode:
@@ -21,7 +48,7 @@ class RedisNode:
     """
 
     def __init__(self, name: str, host: str, port: int, timeout: float = 0.25,
-                 breaker_seconds: float = 5.0, clock=time.monotonic):
+                 breaker_seconds: float = 5.0, clock=time.monotonic, **connection: Any):
         self.name = name
         self.host = host
         self.port = port
@@ -40,6 +67,7 @@ class RedisNode:
             # timeout then costs 5-8 s per call (measured), which re-creates the thread-pool starvation
             # the breaker exists to prevent. Failures are handled by the breaker, not by retrying.
             retry=Retry(NoBackoff(), 0),
+            **connection,      # db, username, password, ssl
         )
         try:
             self.client.ping()
@@ -62,6 +90,10 @@ class RedisNode:
 
     def record_failure(self) -> None:
         self._breaker.record_failure()
+
+    @property
+    def is_healthy(self) -> bool:
+        return self._breaker.is_healthy
 
     @property
     def is_open(self) -> bool:

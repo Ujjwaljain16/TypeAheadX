@@ -1,21 +1,24 @@
-from app.database.session import engine
 from sqlalchemy import text
 
-def migrate():
-    with engine.connect() as conn:
-        try:
-            # Add columns if they don't exist
-            conn.execute(text("ALTER TABLE queries ADD COLUMN IF NOT EXISTS recent_count FLOAT NOT NULL DEFAULT 0.0;"))
-            conn.execute(text("ALTER TABLE queries ADD COLUMN IF NOT EXISTS last_decay_at TIMESTAMPTZ NOT NULL DEFAULT NOW();"))
-            
-            # The expression index on the trending score is never used by the (read-time decayed) ranking
-            # and only costs write maintenance, so older databases drop it.
-            conn.execute(text("DROP INDEX IF EXISTS idx_trending_score;"))
-            
-            conn.commit()
-            print("Migration completed successfully.")
-        except Exception as e:
-            print(f"Migration failed: {e}")
+from app.database.session import get_engine
+
+STATEMENTS = (
+    "ALTER TABLE queries ADD COLUMN IF NOT EXISTS recent_count FLOAT NOT NULL DEFAULT 0.0",
+    "ALTER TABLE queries ADD COLUMN IF NOT EXISTS last_decay_at TIMESTAMPTZ NOT NULL DEFAULT NOW()",
+    "ALTER TABLE queries ADD COLUMN IF NOT EXISTS last_searched_at TIMESTAMPTZ NOT NULL DEFAULT NOW()",
+    # The expression index on the trending score is never used by the (read-time decayed) ranking
+    # and only costs write maintenance, so older databases drop it.
+    "DROP INDEX IF EXISTS idx_trending_score",
+)
+
+
+def migrate() -> None:
+    # One transaction; an error propagates so that a deployment script sees a non-zero exit code.
+    with get_engine().begin() as conn:
+        for statement in STATEMENTS:
+            conn.execute(text(statement))
+    print("Migration completed successfully.")
+
 
 if __name__ == "__main__":
     migrate()

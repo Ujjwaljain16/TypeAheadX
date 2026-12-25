@@ -55,10 +55,6 @@ class WriteBuffer:
         with self._lock:
             return len(self._buffer)
 
-    def total_events(self) -> int:
-        with self._lock:
-            return sum(self._buffer.values())
-
 
 # Singleton instance (bound is applied from settings at application start-up)
 write_buffer = WriteBuffer()

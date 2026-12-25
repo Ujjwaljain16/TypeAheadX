@@ -10,6 +10,8 @@ export function SearchInput() {
   const [query, setQuery] = useState("");
   const [isFocused, setIsFocused] = useState(false);
   const [submittedQuery, setSubmittedQuery] = useState<string | null>(null);
+  const [recordStatus, setRecordStatus] = useState<"pending" | "recorded" | "failed">("pending");
+  const submissionRef = useRef(0);
 
   const inputRef = useRef<HTMLInputElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -42,7 +44,8 @@ export function SearchInput() {
   const handleKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
     const isOpen = isFocused && (query.length > 0 || isLoading);
     
-    if (!isOpen) return;
+    // Enter that confirms an IME composition (e.g. Japanese input) belongs to the input method, not to the search
+    if (!isOpen || e.nativeEvent.isComposing) return;
 
     if (e.key === "ArrowDown") {
       e.preventDefault();
@@ -71,8 +74,10 @@ export function SearchInput() {
     setSelectedIndex(-1);
     setSubmittedQuery(selectedQuery);
 
-    // Fire and forget search submission
-    await ApiClient.recordSearch(selectedQuery);
+    const submission = ++submissionRef.current;
+    setRecordStatus("pending");
+    const recorded = await ApiClient.recordSearch(selectedQuery);
+    if (submission === submissionRef.current) setRecordStatus(recorded ? "recorded" : "failed");
   };
 
   const showDropdown = isFocused && query.length > 0;
@@ -107,6 +112,7 @@ export function SearchInput() {
               setQuery(e.target.value);
               setIsFocused(true);
               setSubmittedQuery(null);
+              setSelectedIndex(-1);
             }}
             onFocus={() => setIsFocused(true)}
             onKeyDown={handleKeyDown}
@@ -146,7 +152,12 @@ export function SearchInput() {
         <div className="mt-8 p-6 bg-slate-50 border border-slate-200 rounded-xl w-full text-center animate-in fade-in slide-in-from-bottom-4 duration-300">
           <p className="text-slate-500 mb-2">Selected query:</p>
           <p className="text-2xl font-bold text-slate-800 mb-4">{submittedQuery}</p>
-          <p className="text-sm text-emerald-500 font-medium">✅ Search recorded to backend buffer.</p>
+          {recordStatus === "recorded" && (
+            <p className="text-sm text-emerald-500 font-medium">✅ Search recorded to backend buffer.</p>
+          )}
+          {recordStatus === "failed" && (
+            <p role="alert" className="text-sm text-red-500 font-medium">Search could not be recorded.</p>
+          )}
         </div>
       )}
     </div>

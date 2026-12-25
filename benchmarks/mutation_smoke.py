@@ -47,15 +47,15 @@ MUTANTS = [
     ("M14", "database read has no deadline (F-27)", "app/database/guard.py",
      "fut.result(timeout=self.timeout_s)", "fut.result()", ["tests/test_database_guard.py"]),
     ("M15", "no bulkhead: hung calls can take unlimited workers/slots (F-27)", "app/database/guard.py",
-     "if not self._slots.acquire(blocking=False):", "if not (self._slots.acquire(blocking=False) or True):", ["tests/test_database_guard.py"]),
+     "if not self._slots.acquire(timeout=self.slot_wait_s):", "if not (self._slots.acquire(timeout=self.slot_wait_s) or True):", ["tests/test_database_guard.py"]),
     ("M16", "trending term ignored in ranking (F-10)", "app/repositories/query_repository.py",
      "CAST(:beta AS double precision) * recent_count", "0.0 * recent_count", ["tests/test_repository_pg.py", "tests/test_api_integration.py"]),
     ("M17", "ranking does not decay at read time (F-10)", "app/repositories/query_repository.py",
-     "GREATEST(EXTRACT(EPOCH FROM (NOW() - last_decay_at)), 0) / 3600.0)) DESC, \"", "0.0)) DESC, \"", ["tests/test_repository_pg.py"]),
+     "GREATEST(EXTRACT(EPOCH FROM (NOW() - last_decay_at)), 0) / 3600.0, 100.0))) DESC, \"", "0.0, 100.0))) DESC, \"", ["tests/test_repository_pg.py"]),
     ("M11", "ring ignores wrap-around", "app/cache/consistent_hash_ring.py",
      "if idx == len(self.ring):\n            idx = 0", "if idx == len(self.ring):\n            idx = len(self.ring) - 1", ["tests/test_hash_ring.py"]),
-    ("M12", "normalization stops lower-casing", "app/services/normalization.py",
-     ".strip().lower().split()", ".strip().split()", ["tests/test_normalization.py", "tests/test_service.py", "tests/test_api_integration.py"]),
+    ("M12", "normalization stops lower-casing", "app/utils/normalization.py",
+     "raw.translate(_INVISIBLE)).lower()", "raw.translate(_INVISIBLE))", ["tests/test_normalization.py", "tests/test_service.py", "tests/test_api_integration.py"]),
 ]
 
 

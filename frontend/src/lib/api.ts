@@ -42,16 +42,18 @@ export class ApiClient {
     }
   }
 
-  /** Fire-and-forget: records the selected query (it must use the same API base URL as suggest). */
-  static async recordSearch(query: string): Promise<void> {
+  /** Records the selected query (it must use the same API base URL as suggest). Resolves to false if it was not accepted. */
+  static async recordSearch(query: string): Promise<boolean> {
     try {
-      await fetch(`${API_URL}/search`, {
+      const response = await fetch(`${API_URL}/search`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ query }),
       });
+      return response.ok;
     } catch (err) {
       console.error("Failed to submit search:", err);
+      return false;
     }
   }
 }

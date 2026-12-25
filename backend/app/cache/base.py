@@ -23,6 +23,10 @@ class CacheInterface(ABC):
     def get_ttl(self, key: str) -> int:
         pass
 
+    def is_available(self) -> bool:
+        """True if the cache can currently answer requests without the database."""
+        return True
+
     # Raw (pre-serialised string) access: lets the hot path serve cached JSON without a decode/encode
     # round trip. Providers that serialise values themselves (Redis) override these; the defaults suit
     # providers that store Python objects as-is (in-memory).

@@ -32,6 +32,7 @@ def bench_env(extra: dict | None = None) -> dict:
         "REDIS_NODES": ",".join(f"localhost:{p}" for p in REDIS_PORTS),
         "REDIS_URL": f"redis://localhost:{REDIS_PORTS[0]}",
         "CACHE_PROVIDER": "distributed", "VIRTUAL_NODES": "500",
+        "SEARCH_RATE_LIMIT": "1000000000",       # the load generator is a single client
         "PYTHONUNBUFFERED": "1",
     })
     env.update(extra or {})

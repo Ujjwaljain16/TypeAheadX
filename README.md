@@ -564,7 +564,7 @@ investigating cache behavior, database failures, and write buffering.
 | Endpoint | Purpose |
 |---|---|
 | `GET /metrics` | Application and dependency counters |
-| `GET /ready` | Readiness status |
+| `GET /ready` | Readiness: `ready`, `degraded` (database down, cache still answers) or 503 |
 | `GET /cache/debug?prefix=iph` | Inspect cache key ownership |
 | `GET /cache/metrics` | Cache metrics |
 | `GET /write/metrics` | Write aggregation and flush statistics |
@@ -573,7 +573,7 @@ investigating cache behavior, database failures, and write buffering.
 |---|---|
 | ![Application metrics](./docs/assets/metrics.png) | ![Cache diagnostics](./docs/assets/cache-debug.png) |
 
-Debug endpoints are intended for development environments.
+Debug and metrics endpoints are intended for development environments.
 
 ```dotenv
 ENABLE_DEBUG_ENDPOINTS=false
@@ -667,10 +667,10 @@ database services, property-based tests, and fault-injection experiments.
 
 | Test category | Count |
 |---|---:|
-| Backend tests | 136 |
-| Backend tests without external services | 71 |
-| PostgreSQL and Redis integration tests | 65 |
-| Frontend tests | 11 |
+| Backend tests | 181 |
+| Backend tests without external services | 107 |
+| PostgreSQL and Redis integration tests | 74 |
+| Frontend tests | 16 |
 | Mutation checks | 17/17 |
 
 ### Backend
@@ -780,7 +780,8 @@ production traffic.
 
 ### Planned
 
-- [ ] Authentication and rate limiting for popularity updates
+- [x] Rate limiting for popularity updates
+- [ ] Authentication for popularity updates
 - [ ] Ranking parameter evaluation using real traffic
 - [ ] Million-row dataset benchmarks
 - [ ] Long-duration soak testing

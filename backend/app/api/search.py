@@ -2,7 +2,8 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel
 
 from ..database.config import Settings, get_settings
-from ..services.normalization import EmptyText, validate_text
+from ..utils.normalization import EmptyText, validate_text
+from .dependencies import limit_searches, require_debug_endpoints
 from ..write_buffer.buffer import write_buffer
 from ..write_buffer.metrics import write_metrics
 
@@ -11,23 +12,7 @@ router = APIRouter()
 class SearchRequest(BaseModel):
     query: str
 
-def _metrics_payload() -> dict:
-    snapshot = write_metrics.get_snapshot()
-    return {
-        "searches_received": snapshot.searches_received,
-        "flushes_executed": snapshot.flushes_executed,
-        "db_writes_executed": snapshot.db_writes_executed,
-        "db_writes_avoided": snapshot.db_writes_avoided,
-        "write_reduction_percent": round(snapshot.write_reduction_percent, 2),
-        "buffer_current_size": write_buffer.get_size(),
-        "flush_failures": snapshot.flush_failures,
-        "events_requeued": snapshot.events_requeued,
-        "events_dropped": snapshot.events_dropped,
-        "last_flush_duration_ms": round(snapshot.last_flush_duration_ms, 2),
-        "max_flush_duration_ms": round(snapshot.max_flush_duration_ms, 2),
-    }
-
-@router.post("/search")
+@router.post("/search", dependencies=[Depends(limit_searches)])
 async def record_search(request: SearchRequest, settings: Settings = Depends(get_settings)):
     """
     Receives a search query, records it in the in-memory write buffer,
@@ -51,9 +36,9 @@ async def record_search(request: SearchRequest, settings: Settings = Depends(get
 
     return {"message": "Searched"}
 
-@router.get("/write/metrics")
+@router.get("/write/metrics", dependencies=[Depends(require_debug_endpoints)])
 async def get_write_metrics():
     """
     Returns the current state of the write buffer and batch writer.
     """
-    return _metrics_payload()
+    return write_metrics.payload(write_buffer.get_size())
